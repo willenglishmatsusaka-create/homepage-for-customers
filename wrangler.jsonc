@@ -8,7 +8,8 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"],
+    // www → www なしの転送を Worker で行うため、すべてのリクエストを先に Worker に通す
+    "run_worker_first": true,
     // 存在しないURLは public/404.html（英語は public/en/404.html）を表示
     "not_found_handling": "404-page"
   },

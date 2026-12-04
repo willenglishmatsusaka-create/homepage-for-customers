@@ -21,6 +21,13 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
+    // www 付きは本番ドメイン（www なし）へ 301 で転送して、アドレスを1つにまとめる
+    if (url.hostname === "www.bien-manger.jp") {
+      url.hostname = "bien-manger.jp";
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 301);
+    }
+
     if (url.pathname === "/api/instagram" && request.method === "GET") {
       return handleInstagram(env, ctx, url.searchParams.get("lang") === "en" ? "en" : "ja");
     }
