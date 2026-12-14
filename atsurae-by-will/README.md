@@ -1,6 +1,6 @@
 # ATSURAE by Will サービスサイト
 
-有限会社Willのホームページ制作サービス「ATSURAE by Will」の紹介サイトです。
+合同会社Willのホームページ制作サービス「ATSURAE by Will」の紹介サイトです。
 BIEN MANGER のデモとは別の Cloudflare Worker（静的アセットのみ）として公開します。
 
 ## 構成
