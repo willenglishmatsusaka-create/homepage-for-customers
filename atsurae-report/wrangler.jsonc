@@ -1,0 +1,42 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "atsurae-report",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/r/*"]
+  },
+  "triggers": {
+    "crons": [
+      // 10分ごと：お店のサイトが動いているか確認する
+      "*/10 * * * *",
+      // 毎月3日 9:00（日本時間）：先月分のレポートの下書きを作る。
+      // Search Console の数字は2〜3日遅れて確定するため、1日ではなく3日にしている
+      "0 0 3 * *"
+    ]
+  },
+  "vars": {
+    "MAIL_FROM": "ATSURAE by Will <report@atsurae-will.com>",
+    // 下書きができたとき・サイトが止まったときの連絡先（ATSURAE 側）
+    "ADMIN_EMAIL": "info@atsurae-will.com",
+    // レポートの Web 版のリンクの先頭部分
+    "PUBLIC_URL": "https://atsurae-report.example.workers.dev",
+    // Cloudflare のアカウントID（アクセス解析とクリック計測の取得に使う）
+    "CF_ACCOUNT_ID": ""
+  },
+  // 本番では `npx wrangler d1 create atsurae-report` で作り、出てきた database_id に差し替える
+  "d1_databases": [
+    { "binding": "DB", "database_name": "atsurae-report", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" },
+    // 予約システムのデータベース（読むだけ）。予約システムを使うお店の集計に使う
+    { "binding": "BOOKING_DB", "database_name": "atsurae-booking", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ]
+  // 秘密の値は `npx wrangler secret put 名前` で登録する（ファイルには書かない）:
+  //   ADMIN_TOKEN       管理画面の合言葉
+  //   RESEND_API_KEY    メール送信
+  //   CF_API_TOKEN      Cloudflare のアクセス解析を読むトークン（Account Analytics: Read）
+  //   GOOGLE_SA_JSON    Search Console を読むサービスアカウントの鍵（JSON まるごと）
+  //   PSI_API_KEY       PageSpeed Insights の API キー（なくても動くが回数制限が厳しい）
+}

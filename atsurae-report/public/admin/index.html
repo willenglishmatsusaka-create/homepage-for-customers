@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>月次レポート 管理</title>
+<style>
+  :root{--ink:#1f2a3a;--sub:#5b6573;--line:#e4ded4;--paper:#f6f3ee;--card:#fff;--accent:#9a7b4f;--good:#3c7a4f;--warn:#a2493c;--idea:#3d5c86}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 "Noto Sans JP","Hiragino Sans",sans-serif}
+  header{padding:18px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font:500 18px "Shippori Mincho",serif;margin:0;flex:1}
+  main{max-width:1100px;margin:0 auto;padding:16px}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:4px;padding:7px 14px;cursor:pointer}
+  button.ghost{background:transparent;color:var(--ink)}
+  button.danger{background:var(--warn);border-color:var(--warn)}
+  button:disabled{opacity:.5;cursor:default}
+  input,select,textarea{border:1px solid var(--line);border-radius:4px;padding:7px 10px;background:#fff}
+  #login{max-width:360px;margin:60px auto;display:grid;gap:10px}
+  .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .msg{font-size:13px;color:var(--sub)}
+  .report{background:var(--card);border-radius:8px;padding:16px;margin-bottom:14px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .report h2{font:500 17px "Shippori Mincho",serif;margin:0 0 4px}
+  .badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--paper);color:var(--sub);margin-left:6px}
+  .badge.sent{background:#e3efe6;color:var(--good)}
+  .hints{list-style:none;padding:0;margin:8px 0 0;font-size:13px}
+  .hints li{padding:6px 0 6px 12px;border-left:3px solid var(--line);margin-bottom:6px}
+  .hints li.good{border-color:var(--good)}.hints li.warn{border-color:var(--warn)}.hints li.idea{border-color:var(--idea)}
+  .hints li button{font-size:11px;padding:0 6px;margin-left:6px}
+  textarea{width:100%;min-height:150px;resize:vertical}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  #preview{position:fixed;inset:0;background:rgba(31,42,58,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+  #preview .box{background:var(--paper);width:min(720px,100%);height:min(90vh,100%);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+  #preview .box div{padding:8px 12px;display:flex;justify-content:space-between;align-items:center}
+  #preview iframe{flex:1;border:0;width:100%;background:var(--paper)}
+  @media (max-width:760px){.report{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>ATSURAE 月次レポート</h1><span class="msg" id="who"></span></header>
+<main>
+  <form id="login">
+    <label>合言葉<input type="password" id="token" autocomplete="current-password" required></label>
+    <button>開く</button>
+    <p class="msg" id="login-msg"></p>
+  </form>
+
+  <section id="app" hidden>
+    <div class="bar">
+      <label>対象の月 <input type="month" id="month"></label>
+      <button class="ghost" id="generate">下書きを作る・作り直す</button>
+      <button class="ghost" id="check">稼働確認を今すぐ</button>
+      <span class="msg" id="status"></span>
+    </div>
+    <p class="msg" id="down"></p>
+    <div id="list"></div>
+  </section>
+</main>
+
+<div id="preview" hidden>
+  <div class="box"><div><b id="pv-title">プレビュー</b><button class="ghost" id="pv-close">閉じる</button></div><iframe id="pv-frame" title="レポートのプレビュー"></iframe></div>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  let token = '';
+  try { token = sessionStorage.getItem('atsurae-report-token') || ''; } catch (_) {}
+
+  const api = async (path, opts = {}) => {
+    const res = await fetch('/api/admin' + path, {
+      ...opts,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    if (res.status === 401) { logout('合言葉が違います。'); throw new Error('401'); }
+    const type = res.headers.get('Content-Type') || '';
+    const body = type.includes('json') ? await res.json() : await res.text();
+    if (!res.ok) throw new Error(body.error || 'エラーが起きました。');
+    return body;
+  };
+
+  function logout(msg) {
+    token = '';
+    try { sessionStorage.removeItem('atsurae-report-token'); } catch (_) {}
+    $('#app').hidden = true; $('#login').hidden = false; $('#login-msg').textContent = msg || '';
+  }
+
+  $('#login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    token = $('#token').value.trim();
+    try { sessionStorage.setItem('atsurae-report-token', token); } catch (_) {}
+    start();
+  });
+
+  function lastMonth() {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  async function start() {
+    if (!$('#month').value) $('#month').value = lastMonth();
+    try { await load(); } catch (e) { if (e.message !== '401') $('#login-msg').textContent = e.message; return; }
+    $('#login').hidden = true; $('#app').hidden = false;
+  }
+
+  async function load() {
+    const data = await api('/reports?month=' + $('#month').value);
+    const down = data.sites.filter((s) => s.down);
+    $('#down').textContent = down.length ? '⚠ 止まっているサイト: ' + down.map((s) => s.name).join('、') : '';
+    const sent = data.reports.filter((r) => r.status === 'sent').length;
+    $('#status').textContent = data.reports.length
+      ? `${data.reports.length}件中 ${sent}件 送信済み`
+      : 'この月の下書きはまだありません。「下書きを作る」を押してください。';
+    const list = $('#list'); list.textContent = '';
+    for (const r of data.reports) list.append(card(r));
+  }
+
+  function card(r) {
+    const el = document.createElement('article');
+    el.className = 'report';
+    const left = document.createElement('div');
+    const h = document.createElement('h2');
+    h.textContent = r.name;
+    const badge = document.createElement('span');
+    badge.className = 'badge' + (r.status === 'sent' ? ' sent' : '');
+    badge.textContent = r.status === 'sent' ? '送信済み ' + (r.sent_at || '').slice(0, 10) : (r.demo ? '下書き（見本の数字）' : '下書き');
+    h.append(badge);
+    const to = document.createElement('div'); to.className = 'msg'; to.textContent = '送り先: ' + r.owner_email;
+    const hl = document.createElement('ul'); hl.className = 'hints';
+    if (!r.hints.length) { const li = document.createElement('li'); li.textContent = '目立った変化はありません。'; hl.append(li); }
+    for (const x of r.hints) {
+      const li = document.createElement('li'); li.className = x.level; li.textContent = x.text;
+      const add = document.createElement('button'); add.className = 'ghost'; add.type = 'button'; add.textContent = '使う';
+      add.addEventListener('click', () => { ta.value = (ta.value ? ta.value.trimEnd() + '\n' : '') + x.text; ta.dispatchEvent(new Event('input')); });
+      li.append(add); hl.append(li);
+    }
+    left.append(h, to, hl);
+
+    const right = document.createElement('div');
+    const label = document.createElement('div'); label.className = 'msg'; label.textContent = '今月のひとこと（お店に届きます）';
+    const ta = document.createElement('textarea'); ta.value = r.comment || ''; ta.disabled = r.status === 'sent';
+    ta.placeholder = '例）「松阪 子供 英語教室」での検索が増えています。体験レッスンの写真をトップに入れてみませんか。';
+    const info = document.createElement('span'); info.className = 'msg';
+    let timer;
+    ta.addEventListener('input', () => {
+      info.textContent = '保存中…'; clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try { await api('/reports/' + r.id, { method: 'PUT', body: JSON.stringify({ comment: ta.value }) }); info.textContent = '保存しました'; }
+        catch (e) { info.textContent = e.message; }
+      }, 700);
+    });
+    const actions = document.createElement('div'); actions.className = 'actions';
+    const pv = btn('プレビュー', 'ghost', async () => {
+      $('#pv-title').textContent = r.name;
+      $('#pv-frame').srcdoc = await api('/reports/' + r.id + '/preview');
+      $('#preview').hidden = false;
+    });
+    const test = btn('確認用に自分へ送る', 'ghost', async () => {
+      const res = await api('/reports/' + r.id + '/send', { method: 'POST', body: JSON.stringify({ test: true }) });
+      info.textContent = res.to + ' に送りました';
+    });
+    actions.append(pv, test);
+    if (r.status !== 'sent') {
+      let armed = false;
+      const send = btn('お店に送る', '', async () => {
+        if (!armed) { armed = true; send.textContent = 'もう一度押すと送信'; send.className = 'danger'; setTimeout(() => { armed = false; send.textContent = 'お店に送る'; send.className = ''; }, 4000); return; }
+        if (!ta.value.trim() && !confirm('一言コメントが空です。このまま送りますか？')) return;
+        clearTimeout(timer);
+        await api('/reports/' + r.id, { method: 'PUT', body: JSON.stringify({ comment: ta.value }) });
+        await api('/reports/' + r.id + '/send', { method: 'POST', body: '{}' });
+        await load();
+      });
+      actions.append(send);
+    }
+    actions.append(info);
+    right.append(label, ta, actions);
+    el.append(left, right);
+    return el;
+  }
+
+  function btn(text, cls, fn) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = cls;
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await fn(); } catch (e) { if (e.message !== '401') alert(e.message); }
+      finally { b.disabled = false; }
+    });
+    return b;
+  }
+
+  $('#month').addEventListener('change', () => load().catch(() => {}));
+  $('#generate').addEventListener('click', async (e) => {
+    e.target.disabled = true; $('#status').textContent = '数字を集めています…（お店の数によって数分かかります）';
+    try {
+      const res = await api('/generate', { method: 'POST', body: JSON.stringify({ month: $('#month').value }) });
+      const errs = res.results.filter((x) => x.error);
+      await load();
+      if (errs.length) $('#status').textContent += '　作れなかった: ' + errs.map((x) => x.slug + '（' + x.error + '）').join('、');
+    } catch (err) { $('#status').textContent = err.message; }
+    finally { e.target.disabled = false; }
+  });
+  $('#check').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const res = await api('/check', { method: 'POST' });
+      $('#status').textContent = res.checked ? res.results.map((x) => `${x.slug}: ${x.ok ? 'OK' : 'NG ' + (x.detail || x.status)}（${x.ms}ms）`).join('　') : '確認するサイトがありません（見本のお店は対象外）';
+      await load();
+    } catch (err) { $('#status').textContent = err.message; }
+    finally { e.target.disabled = false; }
+  });
+  $('#pv-close').addEventListener('click', () => { $('#preview').hidden = true; });
+
+  if (token) start();
+})();
+</script>
+</body>
+</html>
